@@ -8,7 +8,7 @@ export class JobMatchAnalyserService {
   ): MatchScoreReport {
     const lowercaseCvText = parsedCvText.toLowerCase();
     const alignedSkills = vacancyFacts.requiredSkills.filter((skill) =>
-      lowercaseCvText.includes(skill.toLowerCase())
+      this.containsTerm(lowercaseCvText, skill)
     );
     const missingSkills = vacancyFacts.requiredSkills.filter(
       (skill) => !alignedSkills.includes(skill)
@@ -72,7 +72,7 @@ export class JobMatchAnalyserService {
       .toLowerCase()
       .split(/[^a-z0-9+#.]+/)
       .filter((token) => token.length > 3)
-      .some((token) => lowercaseCvText.includes(token));
+      .some((token) => this.containsTerm(lowercaseCvText, token));
   }
 
   private hasKeywordOverlap(lowercaseCvText: string, lowercaseText: string) {
@@ -80,7 +80,7 @@ export class JobMatchAnalyserService {
       .split(/[^a-z0-9+#.]+/)
       .filter((token) => token.length > 4);
 
-    return meaningfulTokens.some((token) => lowercaseCvText.includes(token));
+    return meaningfulTokens.some((token) => this.containsTerm(lowercaseCvText, token));
   }
 
   private calculateExperienceGap(
@@ -106,5 +106,17 @@ export class JobMatchAnalyserService {
     }
 
     return `The vacancy asks for ${requiredYearsOfExperience}+ years of experience, while the uploaded CV explicitly shows ${highestCvExperience || "no"} years.`;
+  }
+
+  private containsTerm(lowercaseText: string, term: string) {
+    const escapedTerm = term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    if (/^[a-z0-9]+$/i.test(term)) {
+      return new RegExp(`(^|[^a-z0-9])${escapedTerm}([^a-z0-9]|$)`, "i").test(
+        lowercaseText
+      );
+    }
+
+    return lowercaseText.includes(term.toLowerCase());
   }
 }
