@@ -149,7 +149,7 @@ export class UserRepository {
     return rawToken;
   }
 
-  async verifyEmailToken(rawToken: string) {
+  async verifyEmailToken(rawToken: string): Promise<StoredUserAccount | null> {
     const tokenHash = hashToken(rawToken);
     const store = await this.readStore();
     const verificationToken = store.verificationTokens.find(
@@ -161,19 +161,21 @@ export class UserRepository {
       return null;
     }
 
-    let verifiedUser: StoredUserAccount | null = null;
-    const users = store.users.map((user) => {
-      if (user.userId !== verificationToken.userId) {
-        return user;
-      }
+    const userToVerify = store.users.find(
+      (user) => user.userId === verificationToken.userId
+    );
 
-      verifiedUser = {
-        ...user,
-        isEmailVerified: true
-      };
+    if (!userToVerify) {
+      return null;
+    }
 
-      return verifiedUser;
-    });
+    const verifiedUser: StoredUserAccount = {
+      ...userToVerify,
+      isEmailVerified: true
+    };
+    const users = store.users.map((user) =>
+      user.userId === verifiedUser.userId ? verifiedUser : user
+    );
 
     await this.writeStore({
       ...store,
