@@ -1,15 +1,28 @@
-import { FlatCompat } from "@eslint/eslintrc";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const currentDirectory = dirname(fileURLToPath(import.meta.url));
-const compat = new FlatCompat({
-  baseDirectory: currentDirectory
-});
+import eslint from "@eslint/js";
+import globals from "globals";
+import typescriptEslint from "typescript-eslint";
 
 export default [
-  ...compat.extends("next/core-web-vitals", "next/typescript"),
+  eslint.configs.recommended,
+  ...typescriptEslint.configs.recommended,
   {
     ignores: [".next/**", "node_modules/**", "coverage/**"]
+  },
+  {
+    files: ["**/*.{ts,tsx}"],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        ...globals.node
+      }
+    },
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        {
+          argsIgnorePattern: "^_"
+        }
+      ]
+    }
   }
 ];

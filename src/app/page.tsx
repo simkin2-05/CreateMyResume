@@ -304,7 +304,7 @@ function GapList({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-async function parseApiResponse<T>(response: Response): Promise<T> {
+async function parseApiResponse<T extends object>(response: Response): Promise<T> {
   const data = (await response.json()) as T | UserFacingError;
 
   if (!response.ok) {
