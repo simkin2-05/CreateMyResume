@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AppError, toErrorResponse } from "@/lib/app-error";
-import { attachSessionCookie, getOrCreateUserSession } from "@/lib/session";
+import { requireAuthenticatedSession } from "@/lib/session";
 import { AuditLogRepository } from "@/lib/repositories/audit-log.repository";
 import { CvRepository } from "@/lib/repositories/cv.repository";
 import { CvParserService } from "@/lib/services/cv-parser.service";
@@ -14,33 +14,29 @@ const cvParserService = new CvParserService();
 const cvUploadValidatorService = new CvUploadValidatorService();
 
 export async function GET(request: NextRequest) {
-  const session = getOrCreateUserSession(request);
-
   try {
-    const metadata = await cvRepository.getActiveMetadata(session.userId);
-    const response = NextResponse.json({ cv: metadata });
-    return attachSessionCookie(response, session);
+    const authSession = await requireAuthenticatedSession(request);
+    const metadata = await cvRepository.getActiveMetadata(
+      authSession.user.userId
+    );
+    return NextResponse.json({ cv: metadata });
   } catch (error) {
-    await auditLogRepository.appendAuditEvent(
-      session.userId,
-      "processing-error",
-      {
+    if (!(error instanceof AppError && error.statusCode === 401)) {
+      await auditLogRepository.appendAuditEvent("unknown", "processing-error", {
         operation: "cv-metadata",
         error: error instanceof Error ? error.message : "unknown"
-      }
-    );
+      });
+    }
     const errorResponse = toErrorResponse(error);
-    return attachSessionCookie(
-      NextResponse.json(errorResponse.body, { status: errorResponse.statusCode }),
-      session
-    );
+    return NextResponse.json(errorResponse.body, {
+      status: errorResponse.statusCode
+    });
   }
 }
 
 export async function POST(request: NextRequest) {
-  const session = getOrCreateUserSession(request);
-
   try {
+    const authSession = await requireAuthenticatedSession(request);
     const formData = await request.formData();
     const cvFile = formData.get("cv");
 
@@ -64,7 +60,7 @@ export async function POST(request: NextRequest) {
       cvFile.name,
       cvFile.type
     );
-    const metadata = await cvRepository.saveCv(session.userId, {
+    const metadata = await cvRepository.saveCv(authSession.user.userId, {
       filename: cvFile.name,
       contentType: cvFile.type,
       fileSizeBytes: cvFile.size,
@@ -72,26 +68,23 @@ export async function POST(request: NextRequest) {
       parsedText
     });
 
-    await auditLogRepository.appendAuditEvent(session.userId, "cv-uploaded", {
+    await auditLogRepository.appendAuditEvent(authSession.user.userId, "cv-uploaded", {
       cvId: metadata.cvId,
       filename: metadata.filename,
       fileSizeBytes: metadata.fileSizeBytes
     });
 
-    return attachSessionCookie(NextResponse.json({ cv: metadata }), session);
+    return NextResponse.json({ cv: metadata });
   } catch (error) {
-    await auditLogRepository.appendAuditEvent(
-      session.userId,
-      "processing-error",
-      {
+    if (!(error instanceof AppError && error.statusCode === 401)) {
+      await auditLogRepository.appendAuditEvent("unknown", "processing-error", {
         operation: "cv-upload",
         error: error instanceof Error ? error.message : "unknown"
-      }
-    );
+      });
+    }
     const errorResponse = toErrorResponse(error);
-    return attachSessionCookie(
-      NextResponse.json(errorResponse.body, { status: errorResponse.statusCode }),
-      session
-    );
+    return NextResponse.json(errorResponse.body, {
+      status: errorResponse.statusCode
+    });
   }
 }

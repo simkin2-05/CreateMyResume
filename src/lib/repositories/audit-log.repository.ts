@@ -4,6 +4,10 @@ import { randomUUID } from "node:crypto";
 import { getRuntimeDataPath } from "@/lib/infrastructure/storage-paths";
 
 export type AuditEventType =
+  | "account-registered"
+  | "account-verified"
+  | "user-signed-in"
+  | "user-signed-out"
   | "cv-uploaded"
   | "job-match-requested"
   | "job-match-completed"

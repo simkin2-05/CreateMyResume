@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { AppError, toErrorResponse } from "@/lib/app-error";
-import { attachSessionCookie, getOrCreateUserSession } from "@/lib/session";
+import { requireAuthenticatedSession } from "@/lib/session";
 import { AuditLogRepository } from "@/lib/repositories/audit-log.repository";
 import { CvRepository } from "@/lib/repositories/cv.repository";
 import { JobResultRepository } from "@/lib/repositories/job-result.repository";
@@ -27,11 +27,10 @@ const pdfGenerationService = new PdfGenerationService();
 const vacancyScrapeService = new VacancyScrapeService();
 
 export async function POST(request: NextRequest) {
-  const session = getOrCreateUserSession(request);
-
   try {
+    const authSession = await requireAuthenticatedSession(request);
     const requestBody = jobMatchRequestSchema.parse(await request.json());
-    const activeCv = await cvRepository.getActiveCv(session.userId);
+    const activeCv = await cvRepository.getActiveCv(authSession.user.userId);
 
     if (!activeCv) {
       throw new AppError(
@@ -42,7 +41,7 @@ export async function POST(request: NextRequest) {
     }
 
     await auditLogRepository.appendAuditEvent(
-      session.userId,
+      authSession.user.userId,
       "job-match-requested",
       {
         cvId: activeCv.metadata.cvId,
@@ -60,7 +59,7 @@ export async function POST(request: NextRequest) {
 
     if (!matchScoreReport.isMatch) {
       await auditLogRepository.appendAuditEvent(
-        session.userId,
+        authSession.user.userId,
         "job-match-completed",
         {
           cvId: activeCv.metadata.cvId,
@@ -70,14 +69,11 @@ export async function POST(request: NextRequest) {
         }
       );
 
-      return attachSessionCookie(
-        NextResponse.json({
-          status: "mismatch",
-          vacancyFacts,
-          matchScoreReport
-        }),
-        session
-      );
+      return NextResponse.json({
+        status: "mismatch",
+        vacancyFacts,
+        matchScoreReport
+      });
     }
 
     const tailoredCvDraft = cvTailoringService.tailorCvText(
@@ -90,7 +86,7 @@ export async function POST(request: NextRequest) {
       guardedCv.tailoredCvText
     );
     const tailoredCvResult = await jobResultRepository.saveTailoredCv(
-      session.userId,
+      authSession.user.userId,
       {
         vacancyFacts,
         matchScoreReport,
@@ -101,7 +97,7 @@ export async function POST(request: NextRequest) {
     );
 
     await auditLogRepository.appendAuditEvent(
-      session.userId,
+      authSession.user.userId,
       "tailored-cv-generated",
       {
         documentId: tailoredCvResult.documentId,
@@ -110,15 +106,12 @@ export async function POST(request: NextRequest) {
       }
     );
 
-    return attachSessionCookie(
-      NextResponse.json({
-        status: "success",
-        vacancyFacts,
-        matchScoreReport,
-        tailoredCvResult
-      }),
-      session
-    );
+    return NextResponse.json({
+      status: "success",
+      vacancyFacts,
+      matchScoreReport,
+      tailoredCvResult
+    });
   } catch (error) {
     const mappedError =
       error instanceof z.ZodError
@@ -129,20 +122,17 @@ export async function POST(request: NextRequest) {
           )
         : error;
 
-    await auditLogRepository.appendAuditEvent(
-      session.userId,
-      "processing-error",
-      {
+    if (!(mappedError instanceof AppError && mappedError.statusCode === 401)) {
+      await auditLogRepository.appendAuditEvent("unknown", "processing-error", {
         operation: "job-match",
         error:
           mappedError instanceof Error ? mappedError.message : "unknown error"
-      }
-    );
+      });
+    }
 
     const errorResponse = toErrorResponse(mappedError);
-    return attachSessionCookie(
-      NextResponse.json(errorResponse.body, { status: errorResponse.statusCode }),
-      session
-    );
+    return NextResponse.json(errorResponse.body, {
+      status: errorResponse.statusCode
+    });
   }
 }

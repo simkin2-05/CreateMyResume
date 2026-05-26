@@ -7,6 +7,7 @@ import type {
   TailoredCvResult,
   VacancyFacts
 } from "@/lib/types/job-match";
+import type { UserAccount } from "@/lib/types/auth";
 
 type JobMatchResponse =
   | {
@@ -28,12 +29,14 @@ type UserFacingError = {
 };
 
 export default function Home() {
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [cvMetadata, setCvMetadata] = useState<CvMetadata | null>(null);
   const [selectedCvFile, setSelectedCvFile] = useState<File | null>(null);
   const [jobVacancyUrl, setJobVacancyUrl] = useState("");
   const [jobMatchResponse, setJobMatchResponse] =
     useState<JobMatchResponse | null>(null);
-  const [statusMessage, setStatusMessage] = useState("Checking stored CV...");
+  const [statusMessage, setStatusMessage] = useState("Checking account...");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isMatching, setIsMatching] = useState(false);
@@ -43,23 +46,50 @@ export default function Home() {
   );
 
   useEffect(() => {
-    async function loadStoredCv() {
+    async function loadCurrentUser() {
       try {
-        const response = await fetch("/api/cv");
-        const data = (await response.json()) as { cv: CvMetadata | null };
-        setCvMetadata(data.cv);
-        setStatusMessage(
-          data.cv
-            ? "Stored CV is ready for matching."
-            : "Upload a CV to unlock job matching."
-        );
+        const response = await fetch("/api/auth/me");
+
+        if (!response.ok) {
+          setStatusMessage("Please sign in or create an account to continue.");
+          return;
+        }
+
+        const data = (await response.json()) as { user: UserAccount };
+        setCurrentUser(data.user);
+        await loadStoredCv();
       } catch {
-        setStatusMessage("Upload a CV to begin.");
+        setStatusMessage("Please sign in or create an account to continue.");
+      } finally {
+        setIsCheckingAuth(false);
       }
     }
 
-    void loadStoredCv();
+    void loadCurrentUser();
   }, []);
+
+  async function loadStoredCv() {
+    try {
+      const response = await fetch("/api/cv");
+      const data = await parseApiResponse<{ cv: CvMetadata | null }>(response);
+      setCvMetadata(data.cv);
+      setStatusMessage(
+        data.cv
+          ? "Stored CV is ready for matching."
+          : "Upload a CV to unlock job matching."
+      );
+    } catch (error) {
+      setStatusMessage(getErrorMessage(error));
+    }
+  }
+
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setCurrentUser(null);
+    setCvMetadata(null);
+    setJobMatchResponse(null);
+    setStatusMessage("Signed out.");
+  }
 
   async function uploadCv(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,6 +157,28 @@ export default function Home() {
     }
   }
 
+  if (isCheckingAuth) {
+    return (
+      <main className="page-shell">
+        <section className="status-panel" aria-live="polite">
+          <strong>Status:</strong> {statusMessage}
+        </section>
+      </main>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <AuthPage
+        statusMessage={statusMessage}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          void loadStoredCv();
+        }}
+      />
+    );
+  }
+
   return (
     <main className="page-shell">
       <section className="hero" aria-labelledby="page-title">
@@ -137,6 +189,14 @@ export default function Home() {
           generate a factual, ATS-friendly PDF when the match score is high
           enough.
         </p>
+        <div className="account-bar">
+          <span>
+            Signed in as <strong>{currentUser.email}</strong>
+          </span>
+          <button type="button" className="secondary-button" onClick={logout}>
+            Sign out
+          </button>
+        </div>
       </section>
 
       <section className="grid">
@@ -214,6 +274,130 @@ export default function Home() {
         <ResultPanel jobMatchResponse={jobMatchResponse} />
       )}
     </main>
+  );
+}
+
+function AuthPage({
+  statusMessage,
+  onAuthenticated
+}: {
+  statusMessage: string;
+  onAuthenticated: (user: UserAccount) => void;
+}) {
+  return (
+    <main className="page-shell auth-shell">
+      <section className="hero" aria-labelledby="auth-title">
+        <p className="eyebrow">Secure account access</p>
+        <h1 id="auth-title">Sign in to launch CreateMyResume</h1>
+        <p>
+          Use Google, Apple, LinkedIn, Facebook, or create an email/password
+          account. Email/password accounts become active only after verification.
+        </p>
+      </section>
+      <section className="grid">
+        <AuthForm mode="login" onAuthenticated={onAuthenticated} />
+        <AuthForm mode="register" onAuthenticated={onAuthenticated} />
+      </section>
+      <section className="card social-card" aria-labelledby="social-heading">
+        <h2 id="social-heading">Continue with a social account</h2>
+        <div className="social-grid">
+          <a href="/api/auth/oauth/google">Google</a>
+          <a href="/api/auth/oauth/apple">Apple</a>
+          <a href="/api/auth/oauth/linkedin">LinkedIn</a>
+          <a href="/api/auth/oauth/facebook">Facebook</a>
+        </div>
+        <p className="helper-text">
+          Social sign-ins are active immediately after the provider confirms the
+          account.
+        </p>
+      </section>
+      <section className="status-panel" aria-live="polite">
+        <strong>Status:</strong> {statusMessage}
+      </section>
+    </main>
+  );
+}
+
+function AuthForm({
+  mode,
+  onAuthenticated
+}: {
+  mode: "login" | "register";
+  onAuthenticated: (user: UserAccount) => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isLogin = mode === "login";
+
+  async function submitAuthForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setMessage(null);
+
+    try {
+      const response = await fetch(
+        isLogin ? "/api/auth/login" : "/api/auth/register",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ email, password })
+        }
+      );
+
+      if (isLogin) {
+        const data = await parseApiResponse<{ user: UserAccount }>(response);
+        onAuthenticated(data.user);
+        return;
+      }
+
+      const data = await parseApiResponse<{ message: string }>(response);
+      setMessage(data.message);
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <article className="card" aria-labelledby={`${mode}-heading`}>
+      <h2 id={`${mode}-heading`}>
+        {isLogin ? "Sign in with email" : "Create an email account"}
+      </h2>
+      <form onSubmit={submitAuthForm} className="stacked-form">
+        <label htmlFor={`${mode}-email`}>Email address</label>
+        <input
+          id={`${mode}-email`}
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          required
+        />
+        <label htmlFor={`${mode}-password`}>Password</label>
+        <input
+          id={`${mode}-password`}
+          type="password"
+          autoComplete={isLogin ? "current-password" : "new-password"}
+          minLength={isLogin ? undefined : 8}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+        />
+        <button type="submit" disabled={isSubmitting}>
+          {isSubmitting
+            ? "Submitting..."
+            : isLogin
+              ? "Sign in"
+              : "Create account"}
+        </button>
+      </form>
+      {message && <p className="helper-text">{message}</p>}
+    </article>
   );
 }
 

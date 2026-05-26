@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AppError, toErrorResponse } from "@/lib/app-error";
-import { attachSessionCookie, getOrCreateUserSession } from "@/lib/session";
+import { requireAuthenticatedSession } from "@/lib/session";
 import { AuditLogRepository } from "@/lib/repositories/audit-log.repository";
 import { JobResultRepository } from "@/lib/repositories/job-result.repository";
 
@@ -13,9 +13,8 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ documentId: string }> }
 ) {
-  const session = getOrCreateUserSession(request);
-
   try {
+    const authSession = await requireAuthenticatedSession(request);
     const { documentId } = await context.params;
 
     if (!/^[a-f0-9-]{36}$/i.test(documentId)) {
@@ -27,7 +26,7 @@ export async function GET(
     }
 
     const storedPdf = await jobResultRepository.getPdf(
-      session.userId,
+      authSession.user.userId,
       documentId
     );
 
@@ -39,28 +38,22 @@ export async function GET(
       );
     }
 
-    return attachSessionCookie(
-      new NextResponse(storedPdf.pdfBuffer, {
-        headers: {
-          "content-type": "application/pdf",
-          "content-disposition": `attachment; filename="${storedPdf.filename}"`
-        }
-      }),
-      session
-    );
+    return new NextResponse(storedPdf.pdfBuffer, {
+      headers: {
+        "content-type": "application/pdf",
+        "content-disposition": `attachment; filename="${storedPdf.filename}"`
+      }
+    });
   } catch (error) {
-    await auditLogRepository.appendAuditEvent(
-      session.userId,
-      "processing-error",
-      {
+    if (!(error instanceof AppError && error.statusCode === 401)) {
+      await auditLogRepository.appendAuditEvent("unknown", "processing-error", {
         operation: "pdf-download",
         error: error instanceof Error ? error.message : "unknown"
-      }
-    );
+      });
+    }
     const errorResponse = toErrorResponse(error);
-    return attachSessionCookie(
-      NextResponse.json(errorResponse.body, { status: errorResponse.statusCode }),
-      session
-    );
+    return NextResponse.json(errorResponse.body, {
+      status: errorResponse.statusCode
+    });
   }
 }

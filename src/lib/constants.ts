@@ -16,5 +16,13 @@ export const MAX_AI_RETRY_ATTEMPTS = 3;
 
 export const USER_SESSION_COOKIE = "create_my_resume_user_id";
 
+export const AUTH_SESSION_COOKIE = "create_my_resume_session_id";
+
+export const OAUTH_STATE_COOKIE = "create_my_resume_oauth_state";
+
 export const RUNTIME_DATA_DIRECTORY =
   process.env.CV_DATA_DIRECTORY ?? ".data";
+
+export const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 30;
+
+export const EMAIL_VERIFICATION_DURATION_SECONDS = 60 * 60 * 24;
