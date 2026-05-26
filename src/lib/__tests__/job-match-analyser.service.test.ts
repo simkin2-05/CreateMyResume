@@ -40,4 +40,20 @@ describe("JobMatchAnalyserService", () => {
     expect(report.missingSkills).toContain("react");
     expect(report.experienceGap).toContain("5+ years");
   });
+
+  it("does not match short skills inside unrelated words", () => {
+    const report = service.calculateMatchScore(
+      "Managed ongoing investigations and stakeholder communication.",
+      {
+        ...vacancyFacts,
+        requiredSkills: ["go", "communication"],
+        desiredQualifications: [],
+        yearsOfExperience: undefined,
+        keyResponsibilities: []
+      }
+    );
+
+    expect(report.alignedSkills).toEqual(["communication"]);
+    expect(report.missingSkills).toEqual(["go"]);
+  });
 });

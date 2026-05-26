@@ -1,6 +1,6 @@
 import type { MatchScoreReport, VacancyFacts } from "@/lib/types/job-match";
 
-const MAX_SOURCE_LINES = 22;
+const MAX_RESUME_BULLETS = 8;
 
 export class CvTailoringService {
   tailorCvText(
@@ -9,6 +9,8 @@ export class CvTailoringService {
     matchScoreReport: MatchScoreReport
   ) {
     const sourceLines = this.extractCvSourceLines(parsedCvText);
+    const candidateName = this.extractCandidateName(sourceLines);
+    const contactDetails = this.extractContactDetails(parsedCvText);
     const priorityTerms = [
       ...vacancyFacts.requiredSkills,
       ...vacancyFacts.keyResponsibilities.flatMap((line) =>
@@ -24,38 +26,48 @@ export class CvTailoringService {
     const relevantLines = rankedLines
       .filter((item) => item.score > 0)
       .map((item) => item.line)
-      .slice(0, MAX_SOURCE_LINES);
-    const fallbackLines = sourceLines.slice(0, MAX_SOURCE_LINES);
+      .slice(0, MAX_RESUME_BULLETS);
+    const fallbackLines = sourceLines
+      .filter((line) => !this.looksLikeContactLine(line))
+      .slice(0, MAX_RESUME_BULLETS);
     const selectedLines = relevantLines.length > 0 ? relevantLines : fallbackLines;
 
     return [
-      vacancyFacts.jobTitle,
+      candidateName || "Tailored CV",
+      contactDetails,
+      `Target role: ${vacancyFacts.jobTitle}`,
       "",
-      "Professional profile",
-      this.buildProfessionalProfile(vacancyFacts, matchScoreReport),
+      "Professional Summary",
+      this.buildProfessionalSummary(vacancyFacts, matchScoreReport, selectedLines),
       "",
-      "Core skills aligned to this role",
+      "Relevant Skills",
       ...this.buildSkillLines(matchScoreReport),
       "",
-      "Relevant experience and achievements",
-      ...selectedLines.map((line) => `- ${line}`),
+      "Experience Matched to the Role",
+      ...selectedLines.map((line) => `- ${this.normalizeBulletText(line)}`),
       "",
-      "Source CV notes",
-      "This tailored CV is assembled only from facts extracted from the stored CV. Review the final PDF before submitting."
-    ].join("\n");
+      ...this.buildQualificationSection(matchScoreReport, parsedCvText)
+    ]
+      .filter((line) => line !== undefined && line !== null)
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n");
   }
 
-  private buildProfessionalProfile(
+  private buildProfessionalSummary(
     vacancyFacts: VacancyFacts,
-    matchScoreReport: MatchScoreReport
+    matchScoreReport: MatchScoreReport,
+    selectedLines: string[]
   ) {
     const alignedSkills = matchScoreReport.alignedSkills.slice(0, 6).join(", ");
+    const evidenceSentence = selectedLines[0]
+      ? `Most relevant CV evidence includes ${this.normalizeBulletText(selectedLines[0]).replace(/\.$/, "")}.`
+      : "The resume below is limited to experience evidenced in the uploaded CV.";
 
     if (!alignedSkills) {
-      return `Candidate profile tailored for ${vacancyFacts.jobTitle}, with emphasis placed on directly evidenced experience from the uploaded CV.`;
+      return `Professional background aligned to ${vacancyFacts.jobTitle}. ${evidenceSentence}`;
     }
 
-    return `Candidate profile tailored for ${vacancyFacts.jobTitle}, emphasizing evidenced experience in ${alignedSkills}.`;
+    return `Professional background aligned to ${vacancyFacts.jobTitle}, with CV-backed experience in ${alignedSkills}. ${evidenceSentence}`;
   }
 
   private buildSkillLines(matchScoreReport: MatchScoreReport) {
@@ -74,6 +86,23 @@ export class CvTailoringService {
       .filter((line) => !/^\d+$/.test(line));
   }
 
+  private extractCandidateName(sourceLines: string[]) {
+    return sourceLines.find(
+      (line) =>
+        line.length <= 60 &&
+        !this.looksLikeContactLine(line) &&
+        !/[.!?:]/.test(line) &&
+        line.split(/\s+/).length <= 5
+    );
+  }
+
+  private extractContactDetails(parsedCvText: string) {
+    const email = parsedCvText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0];
+    const phone = parsedCvText.match(/(?:\+?\d[\d\s().-]{7,}\d)/)?.[0];
+
+    return [email, phone].filter(Boolean).join(" | ");
+  }
+
   private extractMeaningfulTerms(text: string) {
     return text
       .toLowerCase()
@@ -84,8 +113,52 @@ export class CvTailoringService {
   private calculateLineRelevance(line: string, priorityTerms: string[]) {
     const lowercaseLine = line.toLowerCase();
     return priorityTerms.reduce(
-      (score, term) => score + (lowercaseLine.includes(term) ? 1 : 0),
+      (score, term) => score + (this.containsTerm(lowercaseLine, term) ? 1 : 0),
       0
     );
+  }
+
+  private buildQualificationSection(
+    matchScoreReport: MatchScoreReport,
+    parsedCvText: string
+  ) {
+    const qualificationLines = this.extractCvSourceLines(parsedCvText)
+      .filter((line) => /degree|diploma|certif|bachelor|master|mba|phd/i.test(line))
+      .slice(0, 4);
+
+    if (
+      qualificationLines.length === 0 &&
+      matchScoreReport.missingQualifications.length === 0
+    ) {
+      return [];
+    }
+
+    return [
+      "Education and Certifications",
+      ...(qualificationLines.length > 0
+        ? qualificationLines.map((line) => `- ${this.normalizeBulletText(line)}`)
+        : ["- No directly matching qualification was detected in the uploaded CV."])
+    ];
+  }
+
+  private looksLikeContactLine(line: string) {
+    return /@|https?:\/\/|linkedin\.com|\+?\d[\d\s().-]{7,}\d/i.test(line);
+  }
+
+  private normalizeBulletText(line: string) {
+    const normalizedLine = line.replace(/\s+/g, " ").trim();
+    return /[.!?]$/.test(normalizedLine) ? normalizedLine : `${normalizedLine}.`;
+  }
+
+  private containsTerm(lowercaseText: string, term: string) {
+    const escapedTerm = term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    if (/^[a-z0-9]+$/i.test(term)) {
+      return new RegExp(`(^|[^a-z0-9])${escapedTerm}([^a-z0-9]|$)`, "i").test(
+        lowercaseText
+      );
+    }
+
+    return lowercaseText.includes(term.toLowerCase());
   }
 }
