@@ -213,7 +213,7 @@ export class VacancyScrapeService {
     }
 
     const roleMatch = visibleText.match(
-      /\b(?:job title|role|position)\s*[:\-]\s*([A-Z][A-Za-z0-9 /&,+#.-]{3,80})/
+      /\b(?:job title|role|position)\s*[:-]\s*([A-Z][A-Za-z0-9 /&,+#.-]{3,80})/
     );
 
     return roleMatch?.[1]?.trim() || "Target Role";

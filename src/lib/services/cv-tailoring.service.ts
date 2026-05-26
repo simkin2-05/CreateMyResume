@@ -1,6 +1,5 @@
 import type { MatchScoreReport, VacancyFacts } from "@/lib/types/job-match";
 
-const MAX_SOURCE_LINES = 22;
 const MAX_RESUME_BULLETS = 8;
 
 export class CvTailoringService {
